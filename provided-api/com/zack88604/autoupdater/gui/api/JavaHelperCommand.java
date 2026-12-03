@@ -32,4 +32,3 @@ public final class JavaHelperCommand {
         return state;
     }
 }
-

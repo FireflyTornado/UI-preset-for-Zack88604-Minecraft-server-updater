@@ -10,7 +10,14 @@ from loading `javafx.*`.
 
 This project is based on Zack88604's
 [minecraft-server-updater-for656](https://github.com/Zack88604/minecraft-server-updater-for656)
-and requires that project to load and run.
+and runs through the updater's V2 helper API.
+
+## HMCL-BF656 integration
+
+The updater core selects and loads the preset when invoked by HMCL-BF656.
+Each platform archive supplies the JavaFX runtime for its own helper JVM.
+Servers can publish matching archives under `generation.gui_preset.variants`.
+[HMCL-BF656](https://github.com/FireflyTornado/HMCL-BF656)
 
 ## Features
 
@@ -32,7 +39,7 @@ and requires that project to load and run.
 - Failed updates offer “Use trusted version”, “Retry update”, and “Exit”.
   Retry requires an updated core supporting `requestRetryUpdate()`; it fetches a
   fresh manifest while keeping installed changes and the original rollback backups.
-- Embeds a pinned OpenJFX runtime verified with SHA-256 hashes.
+- Complete platform archives embed OpenJFX modules verified with SHA-256 hashes.
 - Retains hover and pressed feedback on the focused default
   trusted-version button in both maintenance and ordinary recovery dialogs.
 - Since version 1.2.3, the preset pairs with the updated `minecraft-server-updater-for656` core for maintenance mode. When
@@ -52,52 +59,42 @@ and requires that project to load and run.
 
 ## Building
 
-JDK 17 or later is required. On Windows, build all four platform presets with:
+JDK 17 or later is required. On Windows, run:
 
 ```bat
 build.bat
 ```
 
-To build just one platform, pass its OpenJFX classifier:
-
-```bat
-build.bat -Classifier win
-build.bat -Classifier linux
-build.bat -Classifier mac
-build.bat -Classifier mac-aarch64
-```
-
-PowerShell users can also run `./build.ps1` (all four platforms) or
-`./build.ps1 -Classifier mac-aarch64`. All targets can be packaged from the same
-build machine; opening the UI must be tested on the corresponding OS and JVM
-architecture. Each build replaces only its matching artifact and preserves
-other platforms and versions already in `dist/`.
-
 The updater API contract required by the build is stored in this project's
 `provided-api/` directory. It is used only for compilation and is not included
 in the preset JAR.
 
-OpenJFX dependencies are cached in this project's `lib/javafx/` directory and
-downloaded automatically from Maven Central when missing. The pinned OpenJFX
-21.0.4 dependencies for all four targets are checked against the SHA-256 hashes
-embedded in the build script before compilation or packaging. Each target uses
-only its own three runtime JARs, even when the cache contains multiple platforms.
-The cache (`lib/`), temporary build directory (`build/`), and release artifacts
-(`dist/`) are ignored by Git; dependencies do not need to be committed.
+OpenJFX dependencies are cached in `lib/javafx/` and downloaded from Maven Central
+with a timeout when missing. All twelve platform modules are checked against fixed
+SHA-256 values, established by verifying the upstream OpenPGP signatures. A missing
+pin or mismatched dependency stops the build. Git ignores the dependency cache
+(`lib/`), build workspace (`build/`), and release output (`dist/`).
 
-The final release artifacts follow the existing version/classifier naming:
+Running `build.bat` or `./build.ps1` reads the version from
+`metadata/META-INF/mc-update-gui.properties` and builds the following set.
 
 ```text
-dist/fireflytornado-javafx-preset-1.2.4-win.jar
-dist/fireflytornado-javafx-preset-1.2.4-linux.jar
-dist/fireflytornado-javafx-preset-1.2.4-mac.jar
-dist/fireflytornado-javafx-preset-1.2.4-mac-aarch64.jar
+fireflytornado-javafx-preset-1.2.4-win.jar
+fireflytornado-javafx-preset-1.2.4-linux.jar
+fireflytornado-javafx-preset-1.2.4-mac.jar
+fireflytornado-javafx-preset-1.2.4-mac-aarch64.jar
 ```
+
+For distribution, open `dist/current.json`. Its `directory` points to the active
+release relative to `dist/`, and `artifacts` lists the four filenames and SHA-256
+values. The index switches after the whole set has passed verification. A build
+that fails before that switch leaves the previous release available. Retired
+build output is cleaned up after a successful switch.
 
 ## Installation
 
-Choose the artifact matching the OS and architecture of the Java runtime used
-to launch Minecraft and copy only that artifact to:
+For manual installation, choose the complete archive matching the Minecraft
+JVM and copy it to the following directory under the game directory:
 
 ```text
 <game-dir>/.mc-update/gui-presets/
@@ -117,20 +114,25 @@ the risks of running external code.
 | macOS | x64 (`amd64` / `x86_64`) | `mac` |
 | macOS | ARM64 (`aarch64` / `arm64`) | `mac-aarch64` |
 
-- Each artifact embeds only the runtime for its target platform.
 - JavaFX is pinned to version 21.0.4, and the helper requires Java 17 or later.
-- `javafx-base`, `javafx-graphics`, and `javafx-controls` are embedded.
+- Each complete archive embeds its platform's `javafx-base`, `javafx-graphics`, and `javafx-controls`.
 - The updater API is a provided dependency and is not duplicated in the preset.
-- Linux ARM64, native Windows ARM64, and 32-bit runtimes are not included.
-- Platform packaging does not imply UI testing on every target; validate the
-  helper on each supported OS/JVM and satisfy JavaFX's system requirements.
-- The build writes `target-os` / `target-arch` into each JAR's metadata for
-  validation by the updated core and server.
-- An updated `minecraft-server-updater-for656` supporting `/api/v3/gui-preset` can automatically download
-  the matching JVM platform variant. Configure only the platforms being published
-  under `generation.gui_preset.variants`; Windows-only releases are valid. Enable
-  `server-gui=recommended` or `required` on clients; unmatched environments use Swing.
-  Retain `file` to offer a legacy single artifact. Old cores ignore the added metadata.
+- The project supplies complete archives for the platforms listed above. Linux ARM64,
+  native Windows ARM64, and 32-bit runtimes are outside that set.
+- One build machine can package all targets. Test the helper on each target OS and
+  JVM architecture with the required JavaFX system dependencies.
+- Each complete archive declares `target-os` and `target-arch` for validation by
+  the updater core and server.
+
+## Server distribution
+
+An updater supporting `/api/v3/gui-preset` can select a server-published archive
+for the client JVM. In `generation.gui_preset.variants`, configure the platforms
+you intend to publish. A Windows-only release is valid. Set
+`server-gui=recommended` or `server-gui=required` in the client's
+`mc-update.properties` to enable server presets. When the updater attempts to
+load a server preset and finds no compatible archive, it can fall back to Swing.
+Keep the optional `file` field to offer a single archive to older clients.
 
 ## License and Attribution
 
@@ -138,7 +140,7 @@ This project's code and content derived from the upstream project are released
 under the MIT License. See [LICENSE](LICENSE) and [NOTICE](NOTICE). Upstream
 copyright notices are retained in both the source code and build artifacts.
 
-The final preset JAR embeds OpenJFX binaries. OpenJFX is licensed under GPLv2
+Complete platform archives embed OpenJFX binaries. OpenJFX is licensed under GPLv2
 with the Classpath Exception; the relevant license texts are packaged under
 `META-INF/licenses/openjfx/`. See
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for dependency and source URLs

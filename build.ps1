@@ -1,24 +1,7 @@
 [CmdletBinding()]
-param(
-    [string]$Version = "1.2.4",
-    [string]$JavaFxVersion = "21.0.4",
-    [ValidateSet("all", "win", "linux", "mac", "mac-aarch64")]
-    [string]$Classifier = "all"
-)
+param()
 
 $ErrorActionPreference = "Stop"
-# Reuse the single-platform build, including its dependency cache and checks.
-if ($Classifier -eq "all") {
-    foreach ($targetClassifier in @("win", "linux", "mac", "mac-aarch64")) {
-        Write-Host "[build] Building platform $targetClassifier"
-        & $PSCommandPath -Version $Version -JavaFxVersion $JavaFxVersion `
-                -Classifier $targetClassifier
-    }
-    Write-Host "[done] All four platform presets are available in dist/"
-    return
-}
-$Classifier = $Classifier.ToLowerInvariant()
-
 $projectRoot = [IO.Path]::GetFullPath($PSScriptRoot)
 $providedApiDir = Join-Path $projectRoot "provided-api"
 $sourceDir = Join-Path $projectRoot "src"
@@ -26,46 +9,39 @@ $testDir = Join-Path $projectRoot "test"
 $resourceDir = Join-Path $projectRoot "resources"
 $metadataDir = Join-Path $projectRoot "metadata/META-INF"
 $libraryDir = Join-Path $projectRoot "lib/javafx"
-$buildDir = Join-Path $projectRoot "build"
+$distDir = Join-Path $projectRoot "dist"
+$buildRoot = Join-Path $projectRoot "build"
+$buildId = [guid]::NewGuid().ToString("N")
+$buildDir = Join-Path $buildRoot $buildId
 $classesDir = Join-Path $buildDir "classes"
 $hostClassesDir = Join-Path $buildDir "host-classes"
+$testClassesDir = Join-Path $buildDir "test-classes"
 $hostApiJar = Join-Path $buildDir "host-api.jar"
 $presetClassesJar = Join-Path $buildDir "preset-classes.jar"
-$testClassesDir = Join-Path $buildDir "test-classes"
-$stageDir = Join-Path $buildDir "stage"
-$distDir = Join-Path $projectRoot "dist"
-$artifact = Join-Path $distDir "fireflytornado-javafx-preset-$Version-$Classifier.jar"
-$stagedArtifact = Join-Path $buildDir "preset.jar"
+$commonDir = Join-Path $buildDir "common"
+$packagesDir = Join-Path $buildDir "packages"
+$verifiedModulesDir = Join-Path $buildDir "openjfx"
 
-function Get-Sha256([string]$Path) {
-    $stream = [IO.File]::OpenRead($Path)
-    $sha256 = [Security.Cryptography.SHA256]::Create()
-    try {
-        return ([BitConverter]::ToString($sha256.ComputeHash($stream))).
-                Replace("-", "").ToLowerInvariant()
-    } finally {
-        $sha256.Dispose()
-        $stream.Dispose()
-    }
+$guiMetadataPath = Join-Path $metadataDir "mc-update-gui.properties"
+$guiMetadataSnapshot = @(Get-Content -LiteralPath $guiMetadataPath -Encoding UTF8)
+$versionLines = @($guiMetadataSnapshot | Where-Object { $_ -match '^version=' })
+$versionMatch = [regex]::Match(($versionLines -join [Environment]::NewLine), '\Aversion=([A-Za-z0-9][A-Za-z0-9._-]*)\z')
+if ($versionLines.Count -ne 1 -or -not $versionMatch.Success) {
+    throw "Missing or invalid preset version in $guiMetadataPath"
 }
-
-# Keep other platforms and versions in dist/ when building one target.
-foreach ($path in @($buildDir)) {
-    if (Test-Path -LiteralPath $path) {
-        $resolved = [IO.Path]::GetFullPath($path)
-        if (-not $resolved.StartsWith($projectRoot + [IO.Path]::DirectorySeparatorChar)) {
-            throw "Refusing to clean a path outside the preset project: $resolved"
-        }
-        Remove-Item -LiteralPath $resolved -Recurse -Force
-    }
-}
-
-New-Item -ItemType Directory -Force -Path $classesDir, $hostClassesDir, $testClassesDir,
-        (Join-Path $stageDir "META-INF/licenses"), (Join-Path $stageDir "runtime"),
-        $libraryDir, $distDir | Out-Null
-
-try {
+$version = $versionMatch.Groups[1].Value
+$javaFxVersion = "21.0.4"
+$connectTimeoutSeconds = 15
+$transferTimeoutSeconds = 120
 $modules = @("javafx-base", "javafx-graphics", "javafx-controls")
+$platforms = [ordered]@{
+    win = @("windows", "x64")
+    linux = @("linux", "x64")
+    mac = @("macos", "x64")
+    "mac-aarch64" = @("macos", "arm64")
+}
+# OpenJFX artefacts checked against Maven Central's detached signatures.
+# Signing key fingerprint: 81CCDC71C7D61C179B27002D6A9FBE152D4C64D1 (Johan Vos).
 $pinnedHashes = @{
     "21.0.4/win/javafx-base" =
             "daedb2fe921bf1c03c43f032078f01f6201d5ffa86ce353f4bac77b0d7eae346"
@@ -92,238 +68,331 @@ $pinnedHashes = @{
     "21.0.4/mac-aarch64/javafx-controls" =
             "325f316969b8cf92e6b0f0bfc9a9ef9cf3d072f59cf0fe08228471e6d581a589"
 }
-$runtimeFiles = @{}
-foreach ($module in $modules) {
-    $fileName = "$module-$JavaFxVersion-$Classifier.jar"
-    $target = Join-Path $libraryDir $fileName
-    $pinKey = "$JavaFxVersion/$Classifier/$module"
-    if (-not (Test-Path -LiteralPath $target -PathType Leaf)) {
-        $url = "https://repo.maven.apache.org/maven2/org/openjfx/$module/$JavaFxVersion/$fileName"
-        $temporary = "$target.download"
-        Write-Host "[deps] Downloading $fileName from Maven Central"
-        try {
-            $curl = Get-Command curl.exe -ErrorAction SilentlyContinue
-            if ($null -ne $curl) {
-                & $curl.Source --fail --location --retry 3 --retry-delay 2 `
-                        --output $temporary $url
-                if ($LASTEXITCODE -ne 0) {
-                    throw "curl failed to download $fileName"
-                }
-            } else {
-                Invoke-WebRequest -Uri $url -OutFile $temporary
-            }
-            if ($pinnedHashes.ContainsKey($pinKey) -and
-                    (Get-Sha256 $temporary) -ne $pinnedHashes[$pinKey]) {
-                throw "SHA-256 mismatch for downloaded $fileName"
-            }
-            Move-Item -LiteralPath $temporary -Destination $target
-        } finally {
-            if (Test-Path -LiteralPath $temporary) {
-                Remove-Item -LiteralPath $temporary -Force
-            }
-        }
+
+function Get-Sha256([string]$Path) {
+    $stream = [IO.File]::OpenRead($Path)
+    $sha256 = [Security.Cryptography.SHA256]::Create()
+    try {
+        return ([BitConverter]::ToString($sha256.ComputeHash($stream))).
+                Replace("-", "").ToLowerInvariant()
+    } finally {
+        $sha256.Dispose()
+        $stream.Dispose()
     }
-    if ($pinnedHashes.ContainsKey($pinKey)) {
-        $actualHash = Get-Sha256 $target
-        if ($actualHash -ne $pinnedHashes[$pinKey]) {
-            throw "SHA-256 mismatch for $fileName"
+}
+
+function Receive-OpenJfxWithHttpClient([uri]$Url, [string]$Destination) {
+    # Read the headers with a separate timeout so a stalled response body has its own deadline.
+    Add-Type -AssemblyName System.Net.Http
+    $client = [Net.Http.HttpClient]::new()
+    $client.Timeout = [TimeSpan]::FromSeconds($connectTimeoutSeconds)
+    try {
+        $response = $client.GetAsync($Url, [Net.Http.HttpCompletionOption]::ResponseHeadersRead).GetAwaiter().GetResult()
+        try {
+            $response.EnsureSuccessStatusCode() | Out-Null
+            $inputStream = $response.Content.ReadAsStreamAsync().GetAwaiter().GetResult()
+            try {
+                $outputStream = [IO.File]::Create($Destination)
+                try {
+                    $transfer = $inputStream.CopyToAsync($outputStream)
+                    if (-not $transfer.Wait([TimeSpan]::FromSeconds($transferTimeoutSeconds))) {
+                        throw "OpenJFX download exceeded $transferTimeoutSeconds seconds: $Url"
+                    }
+                } finally {
+                    $outputStream.Dispose()
+                }
+            } finally {
+                $inputStream.Dispose()
+            }
+        } finally {
+            $response.Dispose()
+        }
+    } finally {
+        $client.Dispose()
+    }
+}
+
+function Receive-OpenJfxFile([uri]$Url, [string]$Destination) {
+    $curl = Get-Command curl.exe -ErrorAction SilentlyContinue
+    if ($null -eq $curl) {
+        Receive-OpenJfxWithHttpClient $Url $Destination
+        return
+    }
+    $options = @('--fail', '--location', '--connect-timeout', $connectTimeoutSeconds,
+            '--max-time', $transferTimeoutSeconds, '--retry', '3', '--retry-delay', '2',
+            '--output', $Destination, $Url.AbsoluteUri)
+    & $curl.Source @options
+    if ($LASTEXITCODE -ne 0) {
+        throw "curl failed to download $Url (exit code $LASTEXITCODE)"
+    }
+}
+
+function Get-OpenJfxRuntime([string]$Classifier) {
+    $runtime = @{}
+    foreach ($module in $modules) {
+        $fileName = "$module-$javaFxVersion-$Classifier.jar"
+        $pinKey = "$javaFxVersion/$Classifier/$module"
+        if (-not $pinnedHashes.ContainsKey($pinKey)) {
+            throw "Missing pinned OpenJFX SHA-256 for $pinKey"
+        }
+        $expected = $pinnedHashes[$pinKey]
+        $cached = Join-Path $libraryDir $fileName
+        $snapshot = Join-Path $verifiedModulesDir $fileName
+        $cacheHit = Test-Path -LiteralPath $cached -PathType Leaf
+        if ($cacheHit) {
+            Copy-Item -LiteralPath $cached -Destination $snapshot
+        } else {
+            $url = "https://repo.maven.apache.org/maven2/org/openjfx/$module/$javaFxVersion/$fileName"
+            Write-Host "[deps] Downloading $fileName from Maven Central"
+            Receive-OpenJfxFile $url $snapshot
+        }
+        if ((Get-Sha256 $snapshot) -cne $expected) {
+            throw "OpenJFX SHA-256 mismatch for $fileName"
         }
         Write-Host "[deps] Verified $fileName"
-    } else {
-        Write-Warning "No pinned SHA-256 is configured for $fileName"
+        if (-not $cacheHit) {
+            $temporary = "$cached.download-$buildId"
+            try {
+                Copy-Item -LiteralPath $snapshot -Destination $temporary
+                Move-Item -LiteralPath $temporary -Destination $cached -Force
+            } finally {
+                if (Test-Path -LiteralPath $temporary) {
+                    Remove-Item -LiteralPath $temporary -Force
+                }
+            }
+        }
+        $runtime[$module] = @{ Path = $snapshot; Sha256 = $expected; FileName = $fileName }
     }
-    $runtimeFiles[$module] = $target
+    return $runtime
 }
 
-$providedApiFiles = @(Get-ChildItem -LiteralPath $providedApiDir -Recurse -Filter "*.java" |
-        ForEach-Object { $_.FullName })
-if ($providedApiFiles.Count -eq 0) {
-    throw "No provided updater API sources found in $providedApiDir"
-}
-Write-Host "[api] Compiling the repository-local updater API contract"
-& javac --release 17 -encoding UTF-8 -d $hostClassesDir @providedApiFiles
-if ($LASTEXITCODE -ne 0) {
-    throw "Provided updater API compilation failed"
-}
-& jar cf $hostApiJar -C $hostClassesDir .
-if ($LASTEXITCODE -ne 0) {
-    throw "Unable to package the temporary updater API classpath"
-}
-# javac on Windows is unreliable with a class-directory path containing spaces;
-# the equivalent temporary JAR is deterministic and remains inside build/.
-$hostClasspath = $hostApiJar
-
-$sourceFiles = @(Get-ChildItem -LiteralPath $sourceDir -Recurse -Filter "*.java" |
-        ForEach-Object { $_.FullName })
-if ($sourceFiles.Count -eq 0) {
-    throw "No preset Java sources found"
-}
-
-$compileClasspath = (@($hostClasspath) + @($modules | ForEach-Object {
-    $runtimeFiles[$_]
-})) -join [IO.Path]::PathSeparator
-Write-Host "[build] Compiling preset sources"
-& javac --release 17 -encoding UTF-8 -cp $compileClasspath -d $classesDir @sourceFiles
-if ($LASTEXITCODE -ne 0) {
-    throw "Preset compilation failed"
-}
-& jar cf $presetClassesJar -C $classesDir .
-if ($LASTEXITCODE -ne 0) {
-    throw "Unable to package the temporary preset test classpath"
-}
-
-$testFiles = @()
-$bootstrapSmokeTest = Join-Path $testDir `
-        "com/fireflytornado/mcupdate/javafx/PresetBootstrapSmokeTest.java"
-if (Test-Path -LiteralPath $bootstrapSmokeTest -PathType Leaf) {
-    $testFiles = @($bootstrapSmokeTest)
-}
-$testClasspath = "$hostClasspath$([IO.Path]::PathSeparator)$presetClassesJar"
-if ($testFiles.Count -gt 0) {
-    & javac --release 17 -encoding UTF-8 -cp $testClasspath -d $testClassesDir @testFiles
+function Test-PresetArchive([string]$Artifact, [string[]]$RuntimeEntries) {
+    $entries = @(& jar tf $Artifact)
     if ($LASTEXITCODE -ne 0) {
-        throw "Preset smoke-test compilation failed"
+        throw "Unable to list preset archive: $Artifact"
     }
-    & java -cp "$testClasspath$([IO.Path]::PathSeparator)$testClassesDir" `
-            com.fireflytornado.mcupdate.javafx.PresetBootstrapSmokeTest
-    if ($LASTEXITCODE -ne 0) {
-        throw "Preset bootstrap smoke test failed"
+    $requiredEntries = @(
+        "META-INF/mc-update-gui.properties",
+        "META-INF/mc-update-runtime.properties",
+        "META-INF/LICENSE",
+        "META-INF/NOTICE",
+        "META-INF/THIRD_PARTY_NOTICES.md",
+        "META-INF/licenses/openjfx/LICENSE",
+        "META-INF/licenses/openjfx/ADDITIONAL_LICENSE_INFO",
+        "META-INF/licenses/openjfx/ASSEMBLY_EXCEPTION",
+        "com/fireflytornado/mcupdate/javafx/JavaFxPresetFactory.class",
+        "com/fireflytornado/mcupdate/javafx/JavaFxPresetEntrypoint.class",
+        "ui.css",
+        "lang/messages.properties",
+        "lang/messages_zh_CN.properties",
+        "lang/messages_zh_TW.properties",
+        "images/preparing.png"
+    ) + $RuntimeEntries
+    foreach ($entry in $requiredEntries) {
+        if ($entries -notcontains $entry) {
+            throw "Packaged preset is missing required entry: $entry"
+        }
+    }
+    if ($entries | Where-Object { $_ -like "com/zack88604/autoupdater/gui/api/*" }) {
+        throw "Preset must not bundle updater API classes"
+    }
+    $embeddedRuntime = @($entries | Where-Object { $_ -like "runtime/*.jar" })
+    if ($embeddedRuntime.Count -ne $RuntimeEntries.Count) {
+        throw "Preset has unexpected runtime entries: $Artifact"
     }
 }
 
-Copy-Item -Path (Join-Path $classesDir "*") -Destination $stageDir -Recurse
-Copy-Item -LiteralPath (Join-Path $resourceDir "ui.css") -Destination $stageDir
-Copy-Item -LiteralPath (Join-Path $resourceDir "images") -Destination $stageDir -Recurse
-$languageFiles = @("messages.properties", "messages_zh_CN.properties",
-        "messages_zh_TW.properties")
-$baseLanguageKeys = @()
-foreach ($languageFile in $languageFiles) {
-    $languagePath = Join-Path $resourceDir "lang/$languageFile"
-    # Windows PowerShell 5.1 otherwise decodes BOM-less UTF-8 property files
-    # with the active ANSI code page. Some resulting control characters are
-    # treated as line breaks, making valid Chinese bundles appear to lose keys.
-    $languageKeys = @(Get-Content -LiteralPath $languagePath -Encoding UTF8 |
-            Where-Object { $_ -match '^[^#!\s][^=]*=' } |
-            ForEach-Object { ($_ -split '=', 2)[0] } |
-            Sort-Object)
-    if ($baseLanguageKeys.Count -eq 0) {
-        $baseLanguageKeys = $languageKeys
-    } elseif (Compare-Object $baseLanguageKeys $languageKeys) {
-        throw "Language bundle keys do not match: $languageFile"
+function Clear-RetiredPresetArchives([string]$ReleaseRoot, [string]$CurrentRelease) {
+    # These flat archives came from builds that predate the release index.
+    foreach ($archive in (Get-ChildItem -LiteralPath $distDir -File -Filter 'fireflytornado-javafx-preset-*.jar')) {
+        try { Remove-Item -LiteralPath $archive.FullName -Force } catch { Write-Warning $_ }
+    }
+    foreach ($release in (Get-ChildItem -LiteralPath $ReleaseRoot -Directory)) {
+        if ($release.Name -eq $CurrentRelease -or $release.Name -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*-[0-9a-f]{32}$') {
+            continue
+        }
+        try {
+            $path = (Resolve-Path -LiteralPath $release.FullName).Path
+            if ((Split-Path -Parent $path) -ne $ReleaseRoot -or ($release.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                throw "Unexpected release path: $path"
+            }
+            Remove-Item -LiteralPath $path -Recurse -Force
+        } catch {
+            Write-Warning "Unable to remove retired preset release $($release.Name): $_"
+        }
     }
 }
-Copy-Item -LiteralPath (Join-Path $resourceDir "lang") -Destination $stageDir -Recurse
-Copy-Item -LiteralPath (Join-Path $metadataDir "mc-update-gui.properties") `
-        -Destination (Join-Path $stageDir "META-INF/mc-update-gui.properties")
-Copy-Item -LiteralPath (Join-Path $projectRoot "LICENSE") `
-        -Destination (Join-Path $stageDir "META-INF/LICENSE")
-Copy-Item -LiteralPath (Join-Path $projectRoot "NOTICE") `
-        -Destination (Join-Path $stageDir "META-INF/NOTICE")
-Copy-Item -LiteralPath (Join-Path $projectRoot "THIRD_PARTY_NOTICES.md") `
-        -Destination (Join-Path $stageDir "META-INF/THIRD_PARTY_NOTICES.md")
-Copy-Item -LiteralPath (Join-Path $projectRoot "licenses/openjfx") `
-        -Destination (Join-Path $stageDir "META-INF/licenses") -Recurse
 
-foreach ($module in $modules) {
-    Copy-Item -LiteralPath $runtimeFiles[$module] -Destination (Join-Path $stageDir "runtime")
+function Publish-PresetRelease {
+    $name = "$version-$buildId"
+    $artifacts = @(Get-ChildItem -LiteralPath $packagesDir -Filter '*.jar' -File | Sort-Object Name | ForEach-Object {
+        [ordered]@{ file = $_.Name; sha256 = Get-Sha256 $_.FullName }
+    })
+    if ($artifacts.Count -ne $platforms.Count) {
+        throw "Cannot publish an incomplete set of preset archives"
+    }
+    $manifest = [ordered]@{ version = $version; directory = "releases/$name"; artifacts = $artifacts }
+
+    $releases = Join-Path $distDir 'releases'
+    New-Item -ItemType Directory -Force -Path $distDir, $releases | Out-Null
+    foreach ($directory in @($distDir, $releases)) {
+        if ((Get-Item -LiteralPath $directory).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "Unexpected linked release directory: $directory"
+        }
+    }
+    $releaseRoot = (Resolve-Path -LiteralPath $releases).Path
+    $releasePath = [IO.Path]::GetFullPath((Join-Path $releaseRoot $name))
+    $stagedPackages = (Resolve-Path -LiteralPath $packagesDir).Path
+    if ((Split-Path -Parent $stagedPackages) -ne $buildDir -or (Split-Path -Parent $releasePath) -ne $releaseRoot) {
+        throw 'Unexpected preset staging or publication path'
+    }
+
+    $current = Join-Path $distDir 'current.json'
+    $next = Join-Path $distDir ".current-$buildId.tmp"
+    $backup = Join-Path $distDir ".current-$buildId.old"
+    $lock = [IO.File]::Open((Join-Path $distDir '.publish.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+    try {
+        [IO.File]::WriteAllText($next, ($manifest | ConvertTo-Json -Depth 4), [Text.UTF8Encoding]::new($false))
+        [IO.Directory]::Move($stagedPackages, $releasePath)
+        # The index is the commit point. The old release stays in place until the new set is active.
+        if ([IO.File]::Exists($current)) {
+            [IO.File]::Replace($next, $current, $backup)
+        } else {
+            [IO.File]::Move($next, $current)
+        }
+        Clear-RetiredPresetArchives $releaseRoot $name
+    } finally {
+        foreach ($temporary in @($next, $backup)) {
+            Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue
+        }
+        $lock.Dispose()
+    }
+    foreach ($artifact in $artifacts) {
+        Write-Host "[done] $(Join-Path $releasePath $artifact.file)"
+        Write-Host "[sha256] $($artifact.sha256)"
+    }
+    Write-Host "[release] $current"
 }
 
-$runtimeTemplate = Get-Content -Raw -LiteralPath `
-        (Join-Path $metadataDir "mc-update-runtime.properties.template")
-$hashes = @{}
-foreach ($module in $modules) {
-    $hashes[$module] = Get-Sha256 $runtimeFiles[$module]
-}
-$runtimeManifest = $runtimeTemplate.Replace("21.0.4", $JavaFxVersion).
-        Replace("-win.jar", "-$Classifier.jar").
-        Replace("@JAVAFX_BASE_SHA256@", $hashes["javafx-base"]).
-        Replace("@JAVAFX_GRAPHICS_SHA256@", $hashes["javafx-graphics"]).
-        Replace("@JAVAFX_CONTROLS_SHA256@", $hashes["javafx-controls"])
-Set-Content -LiteralPath (Join-Path $stageDir "META-INF/mc-update-runtime.properties") `
-        -Value $runtimeManifest -Encoding ascii -NoNewline
+New-Item -ItemType Directory -Force -Path $classesDir, $hostClassesDir, $testClassesDir,
+        (Join-Path $commonDir "META-INF/licenses"), $packagesDir, $verifiedModulesDir, $libraryDir | Out-Null
 
-$guiMetadataPath = Join-Path $stageDir "META-INF/mc-update-gui.properties"
-$guiMetadata = (Get-Content -Raw -LiteralPath $guiMetadataPath) `
-        -replace '(?m)^version=.*$', "version=$Version"
-$targetPlatforms = @{
-    "win" = @("windows", "x64")
-    "linux" = @("linux", "x64")
-    "mac" = @("macos", "x64")
-    "mac-aarch64" = @("macos", "arm64")
-}
-$targetPlatform = $targetPlatforms[$Classifier]
-$guiMetadata = $guiMetadata.TrimEnd() + "`ntarget-os=$($targetPlatform[0])" +
-        "`ntarget-arch=$($targetPlatform[1])`n"
-Set-Content -LiteralPath $guiMetadataPath -Value $guiMetadata -Encoding ascii -NoNewline
-
-Write-Host "[build] Packaging $artifact"
-Push-Location $stageDir
 try {
-    & jar cf $stagedArtifact .
+    $windowsRuntime = Get-OpenJfxRuntime "win"
+
+    $providedApiFiles = @(Get-ChildItem -LiteralPath $providedApiDir -Recurse -Filter "*.java" |
+            ForEach-Object { $_.FullName })
+    if ($providedApiFiles.Count -eq 0) {
+        throw "No provided updater API sources found in $providedApiDir"
+    }
+    Write-Host "[api] Compiling the repository-local updater API contract"
+    & javac --release 17 -encoding UTF-8 -d $hostClassesDir @providedApiFiles
     if ($LASTEXITCODE -ne 0) {
-        throw "Preset packaging failed"
+        throw "Provided updater API compilation failed"
     }
-} finally {
-    Pop-Location
-}
-
-$entries = @(& jar tf $stagedArtifact)
-if ($LASTEXITCODE -ne 0) {
-    throw "Unable to inspect the packaged preset"
-}
-$requiredEntries = @(
-    "META-INF/mc-update-gui.properties",
-    "META-INF/mc-update-runtime.properties",
-    "META-INF/LICENSE",
-    "META-INF/NOTICE",
-    "META-INF/THIRD_PARTY_NOTICES.md",
-    "META-INF/licenses/openjfx/LICENSE",
-    "META-INF/licenses/openjfx/ADDITIONAL_LICENSE_INFO",
-    "META-INF/licenses/openjfx/ASSEMBLY_EXCEPTION",
-    "com/fireflytornado/mcupdate/javafx/JavaFxPresetFactory.class",
-    "com/fireflytornado/mcupdate/javafx/JavaFxPresetEntrypoint.class",
-    "ui.css",
-    "lang/messages.properties",
-    "lang/messages_zh_CN.properties",
-    "lang/messages_zh_TW.properties",
-    "images/preparing.png",
-    "runtime/javafx-base-$JavaFxVersion-$Classifier.jar",
-    "runtime/javafx-graphics-$JavaFxVersion-$Classifier.jar",
-    "runtime/javafx-controls-$JavaFxVersion-$Classifier.jar"
-)
-foreach ($entry in $requiredEntries) {
-    if ($entries -notcontains $entry) {
-        throw "Packaged preset is missing required entry: $entry"
+    & jar cf $hostApiJar -C $hostClassesDir .
+    if ($LASTEXITCODE -ne 0) {
+        throw "Unable to package the temporary updater API classpath"
     }
-}
-if ($entries | Where-Object { $_ -like "com/zack88604/autoupdater/gui/api/*" }) {
-    throw "Preset must not bundle updater API classes"
-}
-$packagedRuntime = @($entries | Where-Object { $_ -like "runtime/*.jar" })
-if ($packagedRuntime.Count -ne $modules.Count) {
-    throw "Preset must bundle exactly the three runtime JARs for $Classifier"
-}
 
-$factoryBytecode = (& javap -classpath "$hostClasspath$([IO.Path]::PathSeparator)$stagedArtifact" `
-        -verbose com.fireflytornado.mcupdate.javafx.JavaFxPresetFactory) -join "`n"
-if ($LASTEXITCODE -ne 0) {
-    throw "Unable to inspect preset bootstrap bytecode"
-}
-if ($factoryBytecode -match "javafx/(application|animation|beans|collections|css|event|fxml|geometry|scene|stage|util|embed|print|concurrent)/" ) {
-    throw "Bootstrap factory unexpectedly references JavaFX"
-}
+    $sourceFiles = @(Get-ChildItem -LiteralPath $sourceDir -Recurse -Filter "*.java" |
+            ForEach-Object { $_.FullName })
+    if ($sourceFiles.Count -eq 0) {
+        throw "No preset Java sources found"
+    }
+    # Compile once against the selected OpenJFX API. Only the embedded runtime varies by platform.
+    $compileClasspath = (@($hostApiJar) + @($modules | ForEach-Object { $windowsRuntime[$_].Path })) -join [IO.Path]::PathSeparator
+    Write-Host "[build] Compiling preset sources"
+    & javac --release 17 -encoding UTF-8 -cp $compileClasspath -d $classesDir @sourceFiles
+    if ($LASTEXITCODE -ne 0) {
+        throw "Preset compilation failed"
+    }
+    & jar cf $presetClassesJar -C $classesDir .
+    if ($LASTEXITCODE -ne 0) {
+        throw "Unable to package the temporary preset test classpath"
+    }
 
-$artifactHash = Get-Sha256 $stagedArtifact
-Move-Item -LiteralPath $stagedArtifact -Destination $artifact -Force
-Write-Host "[verify] Preset structure and bootstrap isolation passed"
-Write-Host "[done] $artifact"
-Write-Host "[sha256] $artifactHash"
+    $testClasspath = "$hostApiJar$([IO.Path]::PathSeparator)$presetClassesJar"
+    $bootstrapSmokeTest = Join-Path $testDir "com/fireflytornado/mcupdate/javafx/PresetBootstrapSmokeTest.java"
+    if (Test-Path -LiteralPath $bootstrapSmokeTest -PathType Leaf) {
+        & javac --release 17 -encoding UTF-8 -cp $testClasspath -d $testClassesDir $bootstrapSmokeTest
+        if ($LASTEXITCODE -ne 0) {
+            throw "Preset smoke-test compilation failed"
+        }
+        $testProcessClasspath = "$testClasspath$([IO.Path]::PathSeparator)$testClassesDir"
+        & java -cp $testProcessClasspath com.fireflytornado.mcupdate.javafx.PresetBootstrapSmokeTest
+        if ($LASTEXITCODE -ne 0) {
+            throw "Preset bootstrap smoke test failed"
+        }
+    }
+    $factoryBytecode = (& javap -classpath $testClasspath -verbose com.fireflytornado.mcupdate.javafx.JavaFxPresetFactory) -join [Environment]::NewLine
+    if ($LASTEXITCODE -ne 0 -or $factoryBytecode -match "javafx/(application|animation|beans|collections|css|event|fxml|geometry|scene|stage|util|embed|print|concurrent)/") {
+        throw "Unable to verify JavaFX isolation of the preset factory"
+    }
+
+    $baseLanguageKeys = @()
+    foreach ($languageFile in @("messages.properties", "messages_zh_CN.properties", "messages_zh_TW.properties")) {
+        $languagePath = Join-Path $resourceDir "lang/$languageFile"
+        # PowerShell 5.1 otherwise reads BOM-less property files in the active ANSI code page.
+        $languageKeys = @(Get-Content -LiteralPath $languagePath -Encoding UTF8 |
+                Where-Object { $_ -match '^[^#!\s][^=]*=' } |
+                ForEach-Object { ($_ -split '=', 2)[0] } |
+                Sort-Object)
+        if ($baseLanguageKeys.Count -eq 0) {
+            $baseLanguageKeys = $languageKeys
+        } elseif (Compare-Object $baseLanguageKeys $languageKeys) {
+            throw "Language bundle keys do not match: $languageFile"
+        }
+    }
+
+    Copy-Item -Path (Join-Path $classesDir "*") -Destination $commonDir -Recurse
+    foreach ($resource in @("ui.css", "images", "lang")) {
+        Copy-Item -LiteralPath (Join-Path $resourceDir $resource) -Destination $commonDir -Recurse
+    }
+    foreach ($notice in @("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md")) {
+        Copy-Item -LiteralPath (Join-Path $projectRoot $notice) -Destination (Join-Path $commonDir "META-INF")
+    }
+    Copy-Item -LiteralPath (Join-Path $projectRoot "licenses/openjfx") -Destination (Join-Path $commonDir "META-INF/licenses") -Recurse
+
+    $baseGuiMetadata = @($guiMetadataSnapshot | Where-Object { $_ -notmatch '^target-(os|arch)=' })
+    $runtimeTemplate = Get-Content -Raw -LiteralPath (Join-Path $metadataDir "mc-update-runtime.properties.template")
+
+    foreach ($variant in $platforms.Keys) {
+        $stageDir = Join-Path $buildDir $variant
+        Copy-Item -LiteralPath $commonDir -Destination $stageDir -Recurse
+        $runtimeEntries = @()
+        $platform = $platforms[$variant]
+        $guiMetadata = $baseGuiMetadata + @("target-os=$($platform[0])", "target-arch=$($platform[1])")
+        $runtime = if ($variant -eq "win") { $windowsRuntime } else { Get-OpenJfxRuntime $variant }
+        $runtimeDir = Join-Path $stageDir "runtime"
+        New-Item -ItemType Directory -Path $runtimeDir | Out-Null
+        $runtimeManifest = $runtimeTemplate.Replace("@JAVAFX_VERSION@", $javaFxVersion).
+                Replace("@JAVAFX_CLASSIFIER@", $variant)
+        foreach ($module in $modules) {
+            $dependency = $runtime[$module]
+            Copy-Item -LiteralPath $dependency.Path -Destination $runtimeDir
+            $runtimeEntries += "runtime/$($dependency.FileName)"
+            $token = "@" + $module.ToUpperInvariant().Replace("-", "_") + "_SHA256@"
+            $runtimeManifest = $runtimeManifest.Replace($token, $dependency.Sha256)
+        }
+        Set-Content -LiteralPath (Join-Path $stageDir "META-INF/mc-update-gui.properties") -Value $guiMetadata -Encoding ascii
+        Set-Content -LiteralPath (Join-Path $stageDir "META-INF/mc-update-runtime.properties") -Value $runtimeManifest -Encoding ascii -NoNewline
+
+        $artifact = Join-Path $packagesDir "fireflytornado-javafx-preset-$version-$variant.jar"
+        Write-Host "[build] Packaging $variant"
+        & jar cf $artifact -C $stageDir .
+        if ($LASTEXITCODE -ne 0) {
+            throw "Preset packaging failed for $variant"
+        }
+        Test-PresetArchive $artifact $runtimeEntries
+    }
+
+    Publish-PresetRelease
 } finally {
     if (Test-Path -LiteralPath $buildDir) {
-        $resolvedBuild = [IO.Path]::GetFullPath($buildDir)
-        if (-not $resolvedBuild.StartsWith(
-                $projectRoot + [IO.Path]::DirectorySeparatorChar)) {
-            throw "Refusing to clean a build path outside the preset project"
+        $resolvedBuild = (Resolve-Path -LiteralPath $buildDir).Path
+        if (-not $resolvedBuild.StartsWith($buildRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+            throw "Refusing to clean a path outside the preset build directory: $resolvedBuild"
         }
         Remove-Item -LiteralPath $resolvedBuild -Recurse -Force
     }

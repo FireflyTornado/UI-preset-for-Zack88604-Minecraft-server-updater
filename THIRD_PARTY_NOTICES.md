@@ -13,7 +13,7 @@ credits the UI redesign to Eternity_Riguru.
 
 ## OpenJFX
 
-Each platform preset artifact embeds these OpenJFX 21.0.4 runtime modules
+Each complete platform archive embeds these OpenJFX 21.0.4 runtime modules
 obtained from Maven Central, using its own platform classifier:
 
 - `org.openjfx:javafx-base:21.0.4:<classifier>`

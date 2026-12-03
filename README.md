@@ -67,10 +67,14 @@ downloaded automatically from Maven Central when missing. The pinned OpenJFX
 21.0.4 Windows dependencies are checked against the SHA-256 hashes embedded in
 the build script before they are compiled or packaged.
 
-The final release artifact is written to:
+Running `build.bat` or `./build.ps1` produces all four complete platform archives and the universal shared-runtime archive in `dist/`. The build reads the release version from `metadata/META-INF/mc-update-gui.properties`.
 
 ```text
 dist/fireflytornado-javafx-preset-1.2.4-win.jar
+dist/fireflytornado-javafx-preset-1.2.4-linux.jar
+dist/fireflytornado-javafx-preset-1.2.4-mac.jar
+dist/fireflytornado-javafx-preset-1.2.4-mac-aarch64.jar
+dist/fireflytornado-javafx-preset-1.2.4-shared-runtime.jar
 ```
 
 ## Installation
@@ -88,11 +92,10 @@ the risks of running external code.
 
 ## Platform and Runtime
 
-- The current release target is Windows, using the OpenJFX `win` classifier.
+- Complete archives cover Windows x64, Linux x64, macOS x64, and macOS ARM64.
 - JavaFX is pinned to version 21.0.4, and the helper requires Java 17 or later.
-- `javafx-base`, `javafx-graphics`, and `javafx-controls` are embedded.
+- Each complete archive embeds its platform's `javafx-base`, `javafx-graphics`, and `javafx-controls`. The shared-runtime archive uses BF656's JavaFX 21 modules and requires version 21.0.4 or later in that series.
 - The updater API is a provided dependency and is not duplicated in the preset.
-- Linux and macOS runtimes are not yet included in the current artifact.
 
 ## License and Attribution
 

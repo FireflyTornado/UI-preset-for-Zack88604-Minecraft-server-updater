@@ -40,13 +40,15 @@ OpenJFX 依赖缓存在本项目的 `lib/javafx/`；缺失时会自动从 Maven 
 固定的 OpenJFX 21.0.4 Windows 依赖还会与脚本内置的 SHA-256 比较，校验通过后才
 参与编译和打包。
 
-最终发布产物保留在：
+直接运行 `build.bat` 或 `./build.ps1`，一次生成四个平台完整包和一个通用轻量包。构建读取 `metadata/META-INF/mc-update-gui.properties` 中的版本号，并将产物写入 `dist/`。
 
 ```text
 dist/fireflytornado-javafx-preset-1.2.4-win.jar
+dist/fireflytornado-javafx-preset-1.2.4-linux.jar
+dist/fireflytornado-javafx-preset-1.2.4-mac.jar
+dist/fireflytornado-javafx-preset-1.2.4-mac-aarch64.jar
+dist/fireflytornado-javafx-preset-1.2.4-shared-runtime.jar
 ```
-
-运行 `./build.ps1 -SharedRuntime` 可生成 `fireflytornado-javafx-preset-1.2.4-shared-runtime.jar`。该包适用于提供 JavaFX 21.0.4 或更新的 21 系列模块的 BF656 启动器。
 
 ## 安装
 
@@ -61,11 +63,10 @@ GUI 选择器。首次选择外部 preset 时，main 会显示外部代码风险
 
 ## 平台与运行时
 
-- 当前发布目标为 Windows，对应 OpenJFX `win` classifier。
+- 完整包支持 Windows x64、Linux x64、macOS x64 和 macOS ARM64。
 - JavaFX 版本为 21.0.4，helper 最低需要 Java 17。
-- 内嵌 `javafx-base`、`javafx-graphics` 和 `javafx-controls`。
+- 完整包内嵌对应平台的 `javafx-base`、`javafx-graphics` 和 `javafx-controls`。通用轻量包使用 BF656 提供的 JavaFX 21 系列模块，最低版本为 21.0.4。
 - updater API 是 provided 依赖，不会重复打入 preset。
-- Linux 和 macOS runtime 尚未包含在当前产物中。
 
 ## 许可证与署名
 

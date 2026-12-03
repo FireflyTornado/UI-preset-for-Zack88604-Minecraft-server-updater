@@ -20,15 +20,19 @@ $hostApiJar = Join-Path $buildDir "host-api.jar"
 $presetClassesJar = Join-Path $buildDir "preset-classes.jar"
 $commonDir = Join-Path $buildDir "common"
 $packagesDir = Join-Path $buildDir "packages"
+$verifiedModulesDir = Join-Path $buildDir "openjfx"
 
 $guiMetadataPath = Join-Path $metadataDir "mc-update-gui.properties"
-$versionMatch = [regex]::Match((Get-Content -Raw -LiteralPath $guiMetadataPath),
-        '(?m)^version=([A-Za-z0-9][A-Za-z0-9._-]*)\r?$')
-if (-not $versionMatch.Success) {
+$guiMetadataSnapshot = @(Get-Content -LiteralPath $guiMetadataPath -Encoding UTF8)
+$versionLines = @($guiMetadataSnapshot | Where-Object { $_ -match '^version=' })
+$versionMatch = [regex]::Match(($versionLines -join [Environment]::NewLine), '\Aversion=([A-Za-z0-9][A-Za-z0-9._-]*)\z')
+if ($versionLines.Count -ne 1 -or -not $versionMatch.Success) {
     throw "Missing or invalid preset version in $guiMetadataPath"
 }
 $version = $versionMatch.Groups[1].Value
 $javaFxVersion = "21.0.4"
+$connectTimeoutSeconds = 15
+$transferTimeoutSeconds = 120
 $modules = @("javafx-base", "javafx-graphics", "javafx-controls")
 $platforms = [ordered]@{
     win = @("windows", "x64")
@@ -36,6 +40,8 @@ $platforms = [ordered]@{
     mac = @("macos", "x64")
     "mac-aarch64" = @("macos", "arm64")
 }
+# OpenJFX artefacts checked against Maven Central's detached signatures.
+# Signing key fingerprint: 81CCDC71C7D61C179B27002D6A9FBE152D4C64D1 (Johan Vos).
 $pinnedHashes = @{
     "21.0.4/win/javafx-base" =
             "daedb2fe921bf1c03c43f032078f01f6201d5ffa86ce353f4bac77b0d7eae346"
@@ -43,6 +49,24 @@ $pinnedHashes = @{
             "f0a0e80d0a4c75966070823d92bf9c051d34c1fa75525e9ef7687d15a918799c"
     "21.0.4/win/javafx-controls" =
             "1a958b25299bfda612475c6062b98002178124cab3cc5f76e82b6ead21cc7a6d"
+    "21.0.4/linux/javafx-base" =
+            "cbddc7d0127ea399c36e348a53c8361f1940a9e94c61446f075436a9947b2c68"
+    "21.0.4/linux/javafx-graphics" =
+            "43e6c26cb42821f68709a0c29eaa5723b609712f88e390fcbb7991ea25661967"
+    "21.0.4/linux/javafx-controls" =
+            "1f446fcd63cd26c9b3d5631291c9cbc14aa5240b98cf631a88ba5aa4eefa1631"
+    "21.0.4/mac/javafx-base" =
+            "c22dbf1dbc2b15ae891a24fb19ac5159448bbbaf592f7be8b584b8205309bec0"
+    "21.0.4/mac/javafx-graphics" =
+            "77c4faca3ccfe0322737c5c892ff19abef172ddba57a61e2c074db6ea5d3fab0"
+    "21.0.4/mac/javafx-controls" =
+            "4589696ac0e619b0741bbee886965a620de7042dd3f40311858cc31c76451a70"
+    "21.0.4/mac-aarch64/javafx-base" =
+            "b3a64c149b866ada621469d7f83bcbafd0731902bf445dbcf7c08d035e13a0d1"
+    "21.0.4/mac-aarch64/javafx-graphics" =
+            "230c75468436d4fdbcdafea03992b3595347e3681f06281c02ed5fc0fa3d629b"
+    "21.0.4/mac-aarch64/javafx-controls" =
+            "325f316969b8cf92e6b0f0bfc9a9ef9cf3d072f59cf0fe08228471e6d581a589"
 }
 
 function Get-Sha256([string]$Path) {
@@ -57,48 +81,87 @@ function Get-Sha256([string]$Path) {
     }
 }
 
+function Receive-OpenJfxWithHttpClient([uri]$Url, [string]$Destination) {
+    # Read the headers with a separate timeout so a stalled response body has its own deadline.
+    Add-Type -AssemblyName System.Net.Http
+    $client = [Net.Http.HttpClient]::new()
+    $client.Timeout = [TimeSpan]::FromSeconds($connectTimeoutSeconds)
+    try {
+        $response = $client.GetAsync($Url, [Net.Http.HttpCompletionOption]::ResponseHeadersRead).GetAwaiter().GetResult()
+        try {
+            $response.EnsureSuccessStatusCode() | Out-Null
+            $inputStream = $response.Content.ReadAsStreamAsync().GetAwaiter().GetResult()
+            try {
+                $outputStream = [IO.File]::Create($Destination)
+                try {
+                    $transfer = $inputStream.CopyToAsync($outputStream)
+                    if (-not $transfer.Wait([TimeSpan]::FromSeconds($transferTimeoutSeconds))) {
+                        throw "OpenJFX download exceeded $transferTimeoutSeconds seconds: $Url"
+                    }
+                } finally {
+                    $outputStream.Dispose()
+                }
+            } finally {
+                $inputStream.Dispose()
+            }
+        } finally {
+            $response.Dispose()
+        }
+    } finally {
+        $client.Dispose()
+    }
+}
+
+function Receive-OpenJfxFile([uri]$Url, [string]$Destination) {
+    $curl = Get-Command curl.exe -ErrorAction SilentlyContinue
+    if ($null -eq $curl) {
+        Receive-OpenJfxWithHttpClient $Url $Destination
+        return
+    }
+    $options = @('--fail', '--location', '--connect-timeout', $connectTimeoutSeconds,
+            '--max-time', $transferTimeoutSeconds, '--retry', '3', '--retry-delay', '2',
+            '--output', $Destination, $Url.AbsoluteUri)
+    & $curl.Source @options
+    if ($LASTEXITCODE -ne 0) {
+        throw "curl failed to download $Url (exit code $LASTEXITCODE)"
+    }
+}
+
 function Get-OpenJfxRuntime([string]$Classifier) {
     $runtime = @{}
     foreach ($module in $modules) {
         $fileName = "$module-$javaFxVersion-$Classifier.jar"
-        $target = Join-Path $libraryDir $fileName
         $pinKey = "$javaFxVersion/$Classifier/$module"
-        $temporary = $null
-        try {
-            $source = $target
-            if (-not (Test-Path -LiteralPath $target -PathType Leaf)) {
-                $url = "https://repo.maven.apache.org/maven2/org/openjfx/$module/$javaFxVersion/$fileName"
-                $temporary = "$target.download-$buildId"
-                $source = $temporary
-                Write-Host "[deps] Downloading $fileName from Maven Central"
-                $curl = Get-Command curl.exe -ErrorAction SilentlyContinue
-                if ($null -ne $curl) {
-                    & $curl.Source --fail --location --retry 3 --retry-delay 2 --output $temporary $url
-                    if ($LASTEXITCODE -ne 0) {
-                        throw "curl failed to download $fileName"
-                    }
-                } else {
-                    Invoke-WebRequest -Uri $url -OutFile $temporary
+        if (-not $pinnedHashes.ContainsKey($pinKey)) {
+            throw "Missing pinned OpenJFX SHA-256 for $pinKey"
+        }
+        $expected = $pinnedHashes[$pinKey]
+        $cached = Join-Path $libraryDir $fileName
+        $snapshot = Join-Path $verifiedModulesDir $fileName
+        $cacheHit = Test-Path -LiteralPath $cached -PathType Leaf
+        if ($cacheHit) {
+            Copy-Item -LiteralPath $cached -Destination $snapshot
+        } else {
+            $url = "https://repo.maven.apache.org/maven2/org/openjfx/$module/$javaFxVersion/$fileName"
+            Write-Host "[deps] Downloading $fileName from Maven Central"
+            Receive-OpenJfxFile $url $snapshot
+        }
+        if ((Get-Sha256 $snapshot) -cne $expected) {
+            throw "OpenJFX SHA-256 mismatch for $fileName"
+        }
+        Write-Host "[deps] Verified $fileName"
+        if (-not $cacheHit) {
+            $temporary = "$cached.download-$buildId"
+            try {
+                Copy-Item -LiteralPath $snapshot -Destination $temporary
+                Move-Item -LiteralPath $temporary -Destination $cached -Force
+            } finally {
+                if (Test-Path -LiteralPath $temporary) {
+                    Remove-Item -LiteralPath $temporary -Force
                 }
-            }
-            $hash = Get-Sha256 $source
-            if ($pinnedHashes.ContainsKey($pinKey)) {
-                if ($hash -ne $pinnedHashes[$pinKey]) {
-                    throw "SHA-256 mismatch for $fileName"
-                }
-                Write-Host "[deps] Verified $fileName"
-            } else {
-                Write-Warning "No pinned SHA-256 is configured for $fileName"
-            }
-            if ($null -ne $temporary) {
-                Move-Item -LiteralPath $temporary -Destination $target -Force
-            }
-            $runtime[$module] = @{ Path = $target; Sha256 = $hash; FileName = $fileName }
-        } finally {
-            if ($null -ne $temporary -and (Test-Path -LiteralPath $temporary)) {
-                Remove-Item -LiteralPath $temporary -Force
             }
         }
+        $runtime[$module] = @{ Path = $snapshot; Sha256 = $expected; FileName = $fileName }
     }
     return $runtime
 }
@@ -139,8 +202,80 @@ function Test-PresetArchive([string]$Artifact, [string[]]$RuntimeEntries) {
     }
 }
 
+function Clear-RetiredPresetArchives([string]$ReleaseRoot, [string]$CurrentRelease) {
+    # These flat archives came from builds that predate the release index.
+    foreach ($archive in (Get-ChildItem -LiteralPath $distDir -File -Filter 'fireflytornado-javafx-preset-*.jar')) {
+        try { Remove-Item -LiteralPath $archive.FullName -Force } catch { Write-Warning $_ }
+    }
+    foreach ($release in (Get-ChildItem -LiteralPath $ReleaseRoot -Directory)) {
+        if ($release.Name -eq $CurrentRelease -or $release.Name -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*-[0-9a-f]{32}$') {
+            continue
+        }
+        try {
+            $path = (Resolve-Path -LiteralPath $release.FullName).Path
+            if ((Split-Path -Parent $path) -ne $ReleaseRoot -or ($release.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                throw "Unexpected release path: $path"
+            }
+            Remove-Item -LiteralPath $path -Recurse -Force
+        } catch {
+            Write-Warning "Unable to remove retired preset release $($release.Name): $_"
+        }
+    }
+}
+
+function Publish-PresetRelease {
+    $name = "$version-$buildId"
+    $artifacts = @(Get-ChildItem -LiteralPath $packagesDir -Filter '*.jar' -File | Sort-Object Name | ForEach-Object {
+        [ordered]@{ file = $_.Name; sha256 = Get-Sha256 $_.FullName }
+    })
+    if ($artifacts.Count -ne ($platforms.Count + 1)) {
+        throw "Cannot publish an incomplete set of preset archives"
+    }
+    $manifest = [ordered]@{ version = $version; directory = "releases/$name"; artifacts = $artifacts }
+
+    $releases = Join-Path $distDir 'releases'
+    New-Item -ItemType Directory -Force -Path $distDir, $releases | Out-Null
+    foreach ($directory in @($distDir, $releases)) {
+        if ((Get-Item -LiteralPath $directory).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "Unexpected linked release directory: $directory"
+        }
+    }
+    $releaseRoot = (Resolve-Path -LiteralPath $releases).Path
+    $releasePath = [IO.Path]::GetFullPath((Join-Path $releaseRoot $name))
+    $stagedPackages = (Resolve-Path -LiteralPath $packagesDir).Path
+    if ((Split-Path -Parent $stagedPackages) -ne $buildDir -or (Split-Path -Parent $releasePath) -ne $releaseRoot) {
+        throw 'Unexpected preset staging or publication path'
+    }
+
+    $current = Join-Path $distDir 'current.json'
+    $next = Join-Path $distDir ".current-$buildId.tmp"
+    $backup = Join-Path $distDir ".current-$buildId.old"
+    $lock = [IO.File]::Open((Join-Path $distDir '.publish.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+    try {
+        [IO.File]::WriteAllText($next, ($manifest | ConvertTo-Json -Depth 4), [Text.UTF8Encoding]::new($false))
+        [IO.Directory]::Move($stagedPackages, $releasePath)
+        # The index is the commit point. The old release stays in place until the new set is active.
+        if ([IO.File]::Exists($current)) {
+            [IO.File]::Replace($next, $current, $backup)
+        } else {
+            [IO.File]::Move($next, $current)
+        }
+        Clear-RetiredPresetArchives $releaseRoot $name
+    } finally {
+        foreach ($temporary in @($next, $backup)) {
+            Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue
+        }
+        $lock.Dispose()
+    }
+    foreach ($artifact in $artifacts) {
+        Write-Host "[done] $(Join-Path $releasePath $artifact.file)"
+        Write-Host "[sha256] $($artifact.sha256)"
+    }
+    Write-Host "[release] $current"
+}
+
 New-Item -ItemType Directory -Force -Path $classesDir, $hostClassesDir, $testClassesDir,
-        (Join-Path $commonDir "META-INF/licenses"), $packagesDir, $libraryDir, $distDir | Out-Null
+        (Join-Path $commonDir "META-INF/licenses"), $packagesDir, $verifiedModulesDir, $libraryDir | Out-Null
 
 try {
     $windowsRuntime = Get-OpenJfxRuntime "win"
@@ -219,7 +354,7 @@ try {
     }
     Copy-Item -LiteralPath (Join-Path $projectRoot "licenses/openjfx") -Destination (Join-Path $commonDir "META-INF/licenses") -Recurse
 
-    $baseGuiMetadata = @(Get-Content -LiteralPath $guiMetadataPath | Where-Object { $_ -notmatch '^target-(os|arch)=' })
+    $baseGuiMetadata = @($guiMetadataSnapshot | Where-Object { $_ -notmatch '^target-(os|arch)=' })
     $runtimeTemplate = Get-Content -Raw -LiteralPath (Join-Path $metadataDir "mc-update-runtime.properties.template")
 
     foreach ($variant in (@($platforms.Keys) + "shared-runtime")) {
@@ -257,13 +392,7 @@ try {
         Test-PresetArchive $artifact $runtimeEntries
     }
 
-    # Publish only after all variants have passed archive verification.
-    foreach ($package in (Get-ChildItem -LiteralPath $packagesDir -Filter "*.jar")) {
-        $artifact = Join-Path $distDir $package.Name
-        Move-Item -LiteralPath $package.FullName -Destination $artifact -Force
-        Write-Host "[done] $artifact"
-        Write-Host "[sha256] $(Get-Sha256 $artifact)"
-    }
+    Publish-PresetRelease
 } finally {
     if (Test-Path -LiteralPath $buildDir) {
         $resolvedBuild = (Resolve-Path -LiteralPath $buildDir).Path

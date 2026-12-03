@@ -41,19 +41,19 @@ build.bat
 构建所需的 updater API 契约保存在本项目的 `provided-api/`，仅用于编译，不会打入
 preset JAR。
 
-OpenJFX 依赖缓存在本项目的 `lib/javafx/`；缺失时会自动从 Maven Central 下载。
-固定的 OpenJFX 21.0.4 Windows 依赖还会与脚本内置的 SHA-256 比较，校验通过后才
-参与编译和打包。
+OpenJFX 依赖缓存在 `lib/javafx/`，缺失时从 Maven Central 限时下载。四个平台的 12 个模块都按固定 SHA-256 校验，哈希以通过上游 OpenPGP 签名核验的产物为准。缺少固定值或校验不符时，构建会中止。
 
-直接运行 `build.bat` 或 `./build.ps1`，一次生成四个平台完整包和一个通用轻量包。构建读取 `metadata/META-INF/mc-update-gui.properties` 中的版本号，并将产物写入 `dist/`。
+直接运行 `build.bat` 或 `./build.ps1`，从 `metadata/META-INF/mc-update-gui.properties` 读取版本号，一次生成下列五个包。
 
 ```text
-dist/fireflytornado-javafx-preset-1.2.4-win.jar
-dist/fireflytornado-javafx-preset-1.2.4-linux.jar
-dist/fireflytornado-javafx-preset-1.2.4-mac.jar
-dist/fireflytornado-javafx-preset-1.2.4-mac-aarch64.jar
-dist/fireflytornado-javafx-preset-1.2.4-shared-runtime.jar
+fireflytornado-javafx-preset-1.2.4-win.jar
+fireflytornado-javafx-preset-1.2.4-linux.jar
+fireflytornado-javafx-preset-1.2.4-mac.jar
+fireflytornado-javafx-preset-1.2.4-mac-aarch64.jar
+fireflytornado-javafx-preset-1.2.4-shared-runtime.jar
 ```
+
+发布时读取 `dist/current.json`。`directory` 是当前产物目录，相对于 `dist/`，`artifacts` 列出五个文件及其 SHA-256。整组通过校验后才切换清单，切换前的构建失败会保留上一组。成功切换后清理旧构建产物。
 
 ## 安装
 

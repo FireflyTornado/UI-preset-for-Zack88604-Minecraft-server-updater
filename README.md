@@ -67,20 +67,27 @@ The updater API contract required by the build is stored in this project's
 `provided-api/` directory. It is used only for compilation and is not included
 in the preset JAR.
 
-OpenJFX dependencies are cached in this project's `lib/javafx/` directory and
-downloaded automatically from Maven Central when missing. The pinned OpenJFX
-21.0.4 Windows dependencies are checked against the SHA-256 hashes embedded in
-the build script before they are compiled or packaged.
+OpenJFX dependencies are cached in `lib/javafx/` and downloaded from Maven Central
+with a timeout when missing. All twelve platform modules are checked against fixed
+SHA-256 values, established by verifying the upstream OpenPGP signatures. A missing
+pin or mismatched dependency stops the build.
 
-Running `build.bat` or `./build.ps1` produces all four complete platform archives and the universal shared-runtime archive in `dist/`. The build reads the release version from `metadata/META-INF/mc-update-gui.properties`.
+Running `build.bat` or `./build.ps1` reads the version from
+`metadata/META-INF/mc-update-gui.properties` and builds the following set.
 
 ```text
-dist/fireflytornado-javafx-preset-1.2.4-win.jar
-dist/fireflytornado-javafx-preset-1.2.4-linux.jar
-dist/fireflytornado-javafx-preset-1.2.4-mac.jar
-dist/fireflytornado-javafx-preset-1.2.4-mac-aarch64.jar
-dist/fireflytornado-javafx-preset-1.2.4-shared-runtime.jar
+fireflytornado-javafx-preset-1.2.4-win.jar
+fireflytornado-javafx-preset-1.2.4-linux.jar
+fireflytornado-javafx-preset-1.2.4-mac.jar
+fireflytornado-javafx-preset-1.2.4-mac-aarch64.jar
+fireflytornado-javafx-preset-1.2.4-shared-runtime.jar
 ```
+
+For distribution, open `dist/current.json`. Its `directory` points to the active
+release relative to `dist/`, and `artifacts` lists the five filenames and SHA-256
+values. The index switches after the whole set has passed verification. A build
+that fails before that switch leaves the previous release available. Retired
+build output is cleaned up after a successful switch.
 
 ## Installation
 

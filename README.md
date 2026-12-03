@@ -15,7 +15,7 @@ and runs through the updater's V2 helper API.
 ## HMCL-BF656 integration
 
 - The separately distributed `fireflytornado-javafx-preset-<version>-shared-runtime.jar` contains the UI and declares its JavaFX requirements. Its helper can use JavaFX 21.0.4 or a later 21-series release supplied by the launcher. [HMCL-BF656](https://github.com/FireflyTornado/HMCL-BF656)
-- The updater core selects and loads the preset. A server can add the lightweight archive to the existing preset catalog as `shared_runtime` and publish complete archives under `variants`. If the lightweight helper fails to start or its JavaFX requirements are unmet, the core can try the matching complete archive with its own runtime.
+- The updater core selects and loads the preset. A server can add the lightweight archive to the existing preset catalog as `shared_runtime` alongside complete archives under `variants`. If the lightweight helper fails to start or its JavaFX requirements are unmet, the core can try the matching complete archive with its own runtime.
 
 ## Features
 
@@ -40,7 +40,7 @@ and runs through the updater's V2 helper API.
 - Complete platform archives embed OpenJFX modules verified with SHA-256 hashes.
 - Retains hover and pressed feedback on the focused default
   trusted-version button in both maintenance and ordinary recovery dialogs.
-- Since version 1.2.3, the preset pairs with the updated me-main core for maintenance mode. When
+- Since version 1.2.3, the preset pairs with the updated `minecraft-server-updater-for656` core for maintenance mode. When
   all update sources report maintenance, the main window shows a short instruction
   without opening a dialog automatically. The status area's top-right “View details”
   button shows the administrator's verbatim message and opens the two-choice dialog: “Launch trusted
@@ -52,7 +52,7 @@ and runs through the updater's V2 helper API.
 - Maintenance uses a fixed two-line main-window instruction. The notice dialog
   fits the owner's screen and scrolls long administrator messages in full while
   keeping its illustration and both decision buttons outside the scroll area.
-- Falls back to the upstream main project's Swing UI through its V2 adapter if
+- Falls back to the updater's Swing UI through its V2 adapter if
   the helper fails to start or exits unexpectedly.
 
 ## Building
@@ -70,7 +70,8 @@ in the preset JAR.
 OpenJFX dependencies are cached in `lib/javafx/` and downloaded from Maven Central
 with a timeout when missing. All twelve platform modules are checked against fixed
 SHA-256 values, established by verifying the upstream OpenPGP signatures. A missing
-pin or mismatched dependency stops the build.
+pin or mismatched dependency stops the build. Git ignores the dependency cache
+(`lib/`), build workspace (`build/`), and release output (`dist/`).
 
 Running `build.bat` or `./build.ps1` reads the version from
 `metadata/META-INF/mc-update-gui.properties` and builds the following set.
@@ -91,23 +92,46 @@ build output is cleaned up after a successful switch.
 
 ## Installation
 
-Copy the artifact to the following directory under the game directory:
+For manual installation, choose the complete archive matching the Minecraft
+JVM and copy it to the following directory under the game directory:
 
 ```text
 <game-dir>/.mc-update/gui-presets/
 ```
 
-Delete `<game-dir>/.mc-update/gui-selection.properties` to make the upstream
-main project display the GUI selector again on the next launch. When an external
-preset is selected for the first time, the main project displays a warning about
+Delete `<game-dir>/.mc-update/gui-selection.properties` to make the updater
+display the GUI selector again on the next launch. When an external
+preset is selected for the first time, the updater displays a warning about
 the risks of running external code.
 
 ## Platform and Runtime
 
-- Complete archives cover Windows x64, Linux x64, macOS x64, and macOS ARM64.
+| OS | JVM architecture | OpenJFX classifier / filename suffix |
+|----|------------------|--------------------------------------|
+| Windows | x64 (`amd64` / `x86_64`) | `win` |
+| Linux | x64 (`amd64` / `x86_64`) | `linux` |
+| macOS | x64 (`amd64` / `x86_64`) | `mac` |
+| macOS | ARM64 (`aarch64` / `arm64`) | `mac-aarch64` |
+
 - JavaFX is pinned to version 21.0.4, and the helper requires Java 17 or later.
 - Each complete archive embeds its platform's `javafx-base`, `javafx-graphics`, and `javafx-controls`. The shared-runtime archive uses BF656's JavaFX 21 modules and requires version 21.0.4 or later in that series.
 - The updater API is a provided dependency and is not duplicated in the preset.
+- The project supplies complete archives for the platforms listed above. Linux ARM64,
+  native Windows ARM64, and 32-bit runtimes are outside that set.
+- One build machine can package all targets. Test the helper on each target OS and
+  JVM architecture with the required JavaFX system dependencies.
+- Each complete archive declares `target-os` and `target-arch` for validation by
+  the updater core and server.
+
+## Server distribution
+
+An updater supporting `/api/v3/gui-preset` can select a server-published archive
+for the client JVM. In `generation.gui_preset.variants`, configure the platforms
+you intend to publish. A Windows-only release is valid. Set
+`server-gui=recommended` or `server-gui=required` in the client's
+`mc-update.properties` to enable server presets. When the updater attempts to
+load a server preset and finds no compatible archive, it can fall back to Swing.
+Keep the optional `file` field to offer a single archive to older clients.
 
 ## License and Attribution
 
@@ -115,7 +139,7 @@ This project's code and content derived from the upstream project are released
 under the MIT License. See [LICENSE](LICENSE) and [NOTICE](NOTICE). Upstream
 copyright notices are retained in both the source code and build artifacts.
 
-The final preset JAR embeds OpenJFX binaries. OpenJFX is licensed under GPLv2
+Complete platform archives embed OpenJFX binaries. OpenJFX is licensed under GPLv2
 with the Classpath Exception; the relevant license texts are packaged under
 `META-INF/licenses/openjfx/`. See
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for dependency and source URLs

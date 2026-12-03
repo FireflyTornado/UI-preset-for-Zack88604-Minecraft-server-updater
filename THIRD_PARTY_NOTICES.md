@@ -13,9 +13,18 @@ credits the UI redesign to Eternity_Riguru.
 
 ## OpenJFX
 
-Complete preset archives embed OpenJFX 21.0.4 `javafx-base`, `javafx-graphics`,
-and `javafx-controls` from Maven Central for the `win`, `linux`, `mac`, or
-`mac-aarch64` classifier. The shared-runtime archive uses the host's modules.
+Each complete platform archive embeds these OpenJFX 21.0.4 runtime modules
+obtained from Maven Central, using its own platform classifier:
+
+- `org.openjfx:javafx-base:21.0.4:<classifier>`
+- `org.openjfx:javafx-graphics:21.0.4:<classifier>`
+- `org.openjfx:javafx-controls:21.0.4:<classifier>`
+
+The classifiers are `win` (Windows x64), `linux` (Linux x64), `mac` (macOS x64),
+and `mac-aarch64` (macOS ARM64). Dependencies are downloaded into the local,
+Git-ignored `lib/javafx/` cache when missing and checked against pinned SHA-256
+hashes in `build.ps1`; binary dependencies are not stored in the source repository.
+The shared-runtime archive uses the host's JavaFX modules.
 
 OpenJFX is licensed under the GNU General Public License, version 2, with the
 Classpath Exception. Copies of the relevant license materials are included in

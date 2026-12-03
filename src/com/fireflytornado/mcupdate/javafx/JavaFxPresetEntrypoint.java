@@ -3,10 +3,12 @@ package com.fireflytornado.mcupdate.javafx;
 import com.zack88604.autoupdater.gui.api.JavaHelperCommand;
 import com.zack88604.autoupdater.gui.api.JavaHelperEntrypoint;
 import com.zack88604.autoupdater.gui.api.JavaHelperSession;
+import com.zack88604.autoupdater.gui.api.UpdateUiState;
 import javafx.application.Platform;
 
 import java.util.Objects;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -53,6 +55,9 @@ public final class JavaFxPresetEntrypoint implements JavaHelperEntrypoint {
         JavaHelperCommand command;
         while ((command = session.nextCommand()) != null) {
             switch (command.getType()) {
+                case OPEN_FIRST_FRAME:
+                    openFirstFrame(session, view, command.getState());
+                    break;
                 case OPEN:
                     Platform.runLater(view::open);
                     break;
@@ -67,6 +72,18 @@ public final class JavaFxPresetEntrypoint implements JavaHelperEntrypoint {
             }
         }
         closeAndExit(view, stateRenderer);
+    }
+
+    private static void openFirstFrame(JavaHelperSession session, JavaFxUpdateView view,
+                                       UpdateUiState state) throws Exception {
+        FutureTask<Void> firstFrame = new FutureTask<>(() -> {
+            view.open();
+            view.render(state);
+            session.signalFirstFrameReady();
+            return null;
+        });
+        Platform.runLater(firstFrame);
+        firstFrame.get();
     }
 
     /**

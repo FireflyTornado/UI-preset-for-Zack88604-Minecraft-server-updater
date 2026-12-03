@@ -1378,7 +1378,7 @@ final class JavaFxUpdateView implements UpdateView {
             // let it proceed, but don't re-report it as a user action.
             return;
         }
-        if (stopRequestedLocally) {
+        if (stopRequestedLocally || UpdateUiState.FINALIZING_STATUS.equals(currentState.getStatus())) {
             event.consume();
             return;
         }

@@ -1,6 +1,7 @@
 package com.fireflytornado.mcupdate.javafx;
 
 import com.zack88604.autoupdater.gui.api.UpdateErrorCode;
+import com.zack88604.autoupdater.gui.api.UpdateUiState;
 
 import java.util.Map;
 import java.util.regex.Matcher;
@@ -27,6 +28,7 @@ final class UpstreamText {
             Map.entry("Cleaning up…", "status.cleaning"),
             Map.entry("Verifying updated resources before caching...",
                     "upstream.status.verifyingUpdated"),
+            Map.entry(UpdateUiState.FINALIZING_STATUS, "upstream.status.finalizing"),
             Map.entry("Verifying cached resources...", "upstream.status.verifyingCached"),
             Map.entry("Verifying local files against cached manifest...",
                     "upstream.status.verifyingLocal"),

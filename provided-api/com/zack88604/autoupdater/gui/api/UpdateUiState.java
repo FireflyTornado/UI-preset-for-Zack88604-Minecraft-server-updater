@@ -14,6 +14,8 @@ import java.util.Objects;
  * updater state or infer phases from display strings.</p>
  */
 public final class UpdateUiState {
+    /** Display status while a verified update is being committed. */
+    public static final String FINALIZING_STATUS = "Finishing update...";
 
     private final UpdatePhase phase;
     private final String status;
@@ -221,4 +223,3 @@ public final class UpdateUiState {
         }
     }
 }
-

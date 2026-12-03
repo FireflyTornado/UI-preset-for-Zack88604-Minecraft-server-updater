@@ -13,8 +13,9 @@ JavaFX 窗口运行在独立 helper JVM 中，不会让 Minecraft JVM 加载 `ja
 
 ## 与 HMCL-BF656 的集成
 
-- 独立分发的 `fireflytornado-javafx-preset-<版本>-shared-runtime.jar` 包含界面并声明所需的 JavaFX。helper 可复用启动器提供的 JavaFX 21 系列运行库，最低版本为 21.0.4。 [HMCL-BF656](https://github.com/FireflyTornado/HMCL-BF656)
-- preset 仍由更新器核心选择和加载。服务端可在现有清单中通过 `variants` 发布完整平台包，并通过 `shared_runtime` 同时提供轻量包。启动器的 JavaFX 不兼容或轻量 helper 启动失败时，核心可以用同一发布的完整包及其自带运行库启动界面。
+HMCL-BF656 调起更新器时，由更新器核心选择和加载 preset。各平台包自带 helper 所需的 JavaFX 运行库。
+服务端可通过 `generation.gui_preset.variants` 发布对应的平台包。
+[HMCL-BF656](https://github.com/FireflyTornado/HMCL-BF656)
 
 ## 功能
 
@@ -44,17 +45,16 @@ preset JAR。
 OpenJFX 依赖缓存在 `lib/javafx/`，缺失时从 Maven Central 限时下载。四个平台的 12 个模块都按固定 SHA-256 校验，哈希以通过上游 OpenPGP 签名核验的产物为准。缺少固定值或校验不符时，构建会中止。
 依赖缓存 `lib/`、临时构建目录 `build/` 和发布产物 `dist/` 均由 Git 忽略。
 
-直接运行 `build.bat` 或 `./build.ps1`，从 `metadata/META-INF/mc-update-gui.properties` 读取版本号，一次生成下列五个包。
+直接运行 `build.bat` 或 `./build.ps1`，从 `metadata/META-INF/mc-update-gui.properties` 读取版本号，一次生成下列四个包。
 
 ```text
 fireflytornado-javafx-preset-1.2.4-win.jar
 fireflytornado-javafx-preset-1.2.4-linux.jar
 fireflytornado-javafx-preset-1.2.4-mac.jar
 fireflytornado-javafx-preset-1.2.4-mac-aarch64.jar
-fireflytornado-javafx-preset-1.2.4-shared-runtime.jar
 ```
 
-发布时读取 `dist/current.json`。`directory` 是当前产物目录，相对于 `dist/`，`artifacts` 列出五个文件及其 SHA-256。整组通过校验后才切换清单，切换前的构建失败会保留上一组。成功切换后清理旧构建产物。
+发布时读取 `dist/current.json`。`directory` 是当前产物目录，相对于 `dist/`，`artifacts` 列出四个文件及其 SHA-256。整组通过校验后才切换清单，切换前的构建失败会保留上一组。成功切换后清理旧构建产物。
 
 ## 安装
 
@@ -77,7 +77,7 @@ GUI 选择器。首次选择外部 preset 时，更新器会显示外部代码�
 | macOS | ARM64（`aarch64` / `arm64`） | `mac-aarch64` |
 
 - JavaFX 版本为 21.0.4，helper 最低需要 Java 17。
-- 完整包内嵌对应平台的 `javafx-base`、`javafx-graphics` 和 `javafx-controls`。通用轻量包使用 BF656 提供的 JavaFX 21 系列模块，最低版本为 21.0.4。
+- 完整包内嵌对应平台的 `javafx-base`、`javafx-graphics` 和 `javafx-controls`。
 - updater API 是 provided 依赖，不会重复打入 preset。
 - 完整包支持上表所列平台；Linux ARM64、原生 Windows ARM64 和 32 位运行时暂未提供。
 - 所有产物可在同一台机器上构建。仍需在目标系统和 JVM 架构上验证 helper 启动，并满足 JavaFX 的系统依赖要求。

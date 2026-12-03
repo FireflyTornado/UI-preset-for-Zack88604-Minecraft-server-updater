@@ -228,7 +228,7 @@ function Publish-PresetRelease {
     $artifacts = @(Get-ChildItem -LiteralPath $packagesDir -Filter '*.jar' -File | Sort-Object Name | ForEach-Object {
         [ordered]@{ file = $_.Name; sha256 = Get-Sha256 $_.FullName }
     })
-    if ($artifacts.Count -ne ($platforms.Count + 1)) {
+    if ($artifacts.Count -ne $platforms.Count) {
         throw "Cannot publish an incomplete set of preset archives"
     }
     $manifest = [ordered]@{ version = $version; directory = "releases/$name"; artifacts = $artifacts }
@@ -357,28 +357,23 @@ try {
     $baseGuiMetadata = @($guiMetadataSnapshot | Where-Object { $_ -notmatch '^target-(os|arch)=' })
     $runtimeTemplate = Get-Content -Raw -LiteralPath (Join-Path $metadataDir "mc-update-runtime.properties.template")
 
-    foreach ($variant in (@($platforms.Keys) + "shared-runtime")) {
+    foreach ($variant in $platforms.Keys) {
         $stageDir = Join-Path $buildDir $variant
         Copy-Item -LiteralPath $commonDir -Destination $stageDir -Recurse
-        $guiMetadata = $baseGuiMetadata
         $runtimeEntries = @()
-        if ($platforms.Contains($variant)) {
-            $platform = $platforms[$variant]
-            $guiMetadata += @("target-os=$($platform[0])", "target-arch=$($platform[1])")
-            $runtime = if ($variant -eq "win") { $windowsRuntime } else { Get-OpenJfxRuntime $variant }
-            $runtimeDir = Join-Path $stageDir "runtime"
-            New-Item -ItemType Directory -Path $runtimeDir | Out-Null
-            $runtimeManifest = $runtimeTemplate.Replace("@JAVAFX_VERSION@", $javaFxVersion).
-                    Replace("@JAVAFX_CLASSIFIER@", $variant)
-            foreach ($module in $modules) {
-                $dependency = $runtime[$module]
-                Copy-Item -LiteralPath $dependency.Path -Destination $runtimeDir
-                $runtimeEntries += "runtime/$($dependency.FileName)"
-                $token = "@" + $module.ToUpperInvariant().Replace("-", "_") + "_SHA256@"
-                $runtimeManifest = $runtimeManifest.Replace($token, $dependency.Sha256)
-            }
-        } else {
-            $runtimeManifest = Get-Content -Raw -LiteralPath (Join-Path $metadataDir "mc-update-shared-runtime.properties")
+        $platform = $platforms[$variant]
+        $guiMetadata = $baseGuiMetadata + @("target-os=$($platform[0])", "target-arch=$($platform[1])")
+        $runtime = if ($variant -eq "win") { $windowsRuntime } else { Get-OpenJfxRuntime $variant }
+        $runtimeDir = Join-Path $stageDir "runtime"
+        New-Item -ItemType Directory -Path $runtimeDir | Out-Null
+        $runtimeManifest = $runtimeTemplate.Replace("@JAVAFX_VERSION@", $javaFxVersion).
+                Replace("@JAVAFX_CLASSIFIER@", $variant)
+        foreach ($module in $modules) {
+            $dependency = $runtime[$module]
+            Copy-Item -LiteralPath $dependency.Path -Destination $runtimeDir
+            $runtimeEntries += "runtime/$($dependency.FileName)"
+            $token = "@" + $module.ToUpperInvariant().Replace("-", "_") + "_SHA256@"
+            $runtimeManifest = $runtimeManifest.Replace($token, $dependency.Sha256)
         }
         Set-Content -LiteralPath (Join-Path $stageDir "META-INF/mc-update-gui.properties") -Value $guiMetadata -Encoding ascii
         Set-Content -LiteralPath (Join-Path $stageDir "META-INF/mc-update-runtime.properties") -Value $runtimeManifest -Encoding ascii -NoNewline

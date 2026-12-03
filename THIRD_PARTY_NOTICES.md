@@ -24,7 +24,6 @@ The classifiers are `win` (Windows x64), `linux` (Linux x64), `mac` (macOS x64),
 and `mac-aarch64` (macOS ARM64). Dependencies are downloaded into the local,
 Git-ignored `lib/javafx/` cache when missing and checked against pinned SHA-256
 hashes in `build.ps1`; binary dependencies are not stored in the source repository.
-The shared-runtime archive uses the host's JavaFX modules.
 
 OpenJFX is licensed under the GNU General Public License, version 2, with the
 Classpath Exception. Copies of the relevant license materials are included in

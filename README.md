@@ -14,8 +14,10 @@ and runs through the updater's V2 helper API.
 
 ## HMCL-BF656 integration
 
-- The separately distributed `fireflytornado-javafx-preset-<version>-shared-runtime.jar` contains the UI and declares its JavaFX requirements. Its helper can use JavaFX 21.0.4 or a later 21-series release supplied by the launcher. [HMCL-BF656](https://github.com/FireflyTornado/HMCL-BF656)
-- The updater core selects and loads the preset. A server can add the lightweight archive to the existing preset catalog as `shared_runtime` alongside complete archives under `variants`. If the lightweight helper fails to start or its JavaFX requirements are unmet, the core can try the matching complete archive with its own runtime.
+The updater core selects and loads the preset when invoked by HMCL-BF656.
+Each platform archive supplies the JavaFX runtime for its own helper JVM.
+Servers can publish matching archives under `generation.gui_preset.variants`.
+[HMCL-BF656](https://github.com/FireflyTornado/HMCL-BF656)
 
 ## Features
 
@@ -81,11 +83,10 @@ fireflytornado-javafx-preset-1.2.4-win.jar
 fireflytornado-javafx-preset-1.2.4-linux.jar
 fireflytornado-javafx-preset-1.2.4-mac.jar
 fireflytornado-javafx-preset-1.2.4-mac-aarch64.jar
-fireflytornado-javafx-preset-1.2.4-shared-runtime.jar
 ```
 
 For distribution, open `dist/current.json`. Its `directory` points to the active
-release relative to `dist/`, and `artifacts` lists the five filenames and SHA-256
+release relative to `dist/`, and `artifacts` lists the four filenames and SHA-256
 values. The index switches after the whole set has passed verification. A build
 that fails before that switch leaves the previous release available. Retired
 build output is cleaned up after a successful switch.
@@ -114,7 +115,7 @@ the risks of running external code.
 | macOS | ARM64 (`aarch64` / `arm64`) | `mac-aarch64` |
 
 - JavaFX is pinned to version 21.0.4, and the helper requires Java 17 or later.
-- Each complete archive embeds its platform's `javafx-base`, `javafx-graphics`, and `javafx-controls`. The shared-runtime archive uses BF656's JavaFX 21 modules and requires version 21.0.4 or later in that series.
+- Each complete archive embeds its platform's `javafx-base`, `javafx-graphics`, and `javafx-controls`.
 - The updater API is a provided dependency and is not duplicated in the preset.
 - The project supplies complete archives for the platforms listed above. Linux ARM64,
   native Windows ARM64, and 32-bit runtimes are outside that set.

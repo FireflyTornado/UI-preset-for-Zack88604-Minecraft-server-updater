@@ -10,7 +10,12 @@ from loading `javafx.*`.
 
 This project is based on Zack88604's
 [minecraft-server-updater-for656](https://github.com/Zack88604/minecraft-server-updater-for656)
-and requires that project to load and run.
+and runs through the updater's V2 helper API.
+
+## HMCL-BF656 integration
+
+- The separately distributed `fireflytornado-javafx-preset-<version>-shared-runtime.jar` contains the UI and declares its JavaFX requirements. Its helper can use JavaFX 21.0.4 or a later 21-series release supplied by the launcher. [HMCL-BF656](https://github.com/FireflyTornado/HMCL-BF656)
+- The updater core selects and loads the preset. A server can add the lightweight archive to the existing preset catalog as `shared_runtime` and publish complete archives under `variants`. If the lightweight helper fails to start or its JavaFX requirements are unmet, the core can try the matching complete archive with its own runtime.
 
 ## Features
 
@@ -32,7 +37,7 @@ and requires that project to load and run.
 - Failed updates offer “Use trusted version”, “Retry update”, and “Exit”.
   Retry requires an updated core supporting `requestRetryUpdate()`; it fetches a
   fresh manifest while keeping installed changes and the original rollback backups.
-- Embeds a pinned OpenJFX runtime verified with SHA-256 hashes.
+- Complete platform archives embed OpenJFX modules verified with SHA-256 hashes.
 - Retains hover and pressed feedback on the focused default
   trusted-version button in both maintenance and ordinary recovery dialogs.
 - Since version 1.2.3, the preset pairs with the updated me-main core for maintenance mode. When

@@ -9,7 +9,12 @@ JavaFX 窗口运行在独立 helper JVM 中，不会让 Minecraft JVM 加载 `ja
 
 本项目基于 Zack88604 的
 [minecraft-server-updater-for656](https://github.com/Zack88604/minecraft-server-updater-for656)
-项目打造，需要依赖这个项目加载与运行。
+项目打造，由更新器的 V2 helper API 加载和运行。
+
+## 与 HMCL-BF656 的集成
+
+- 独立分发的 `fireflytornado-javafx-preset-<版本>-shared-runtime.jar` 包含界面并声明所需的 JavaFX。helper 可复用启动器提供的 JavaFX 21 系列运行库，最低版本为 21.0.4。 [HMCL-BF656](https://github.com/FireflyTornado/HMCL-BF656)
+- preset 仍由更新器核心选择和加载。服务端可以在现有清单中通过 `shared_runtime` 发布轻量包，通过 `variants` 发布完整平台包。启动器的 JavaFX 不兼容或轻量 helper 启动失败时，核心可以用同一发布的完整包及其自带运行库启动界面。
 
 ## 功能
 
@@ -22,7 +27,7 @@ JavaFX 窗口运行在独立 helper JVM 中，不会让 Minecraft JVM 加载 `ja
 - 自 1.2.3 起，配合新版 me-main 核心支持维护模式：全部更新源维护时在主界面显示简短操作提示，不自动弹窗；状态区右上角显示“查看详情”，点击后显示服务端完整维护消息、“可信版本启动”和“退出”。前者由核心回滚并校验可信缓存后启动；退出或直接关闭主窗口保留已完成的修改，不启动 Minecraft。普通失败时该位置仍显示“获取帮助”。已开始的整轮更新及自动重试继续执行，手动重试重新检查维护。
 - 维护主界面采用固定两行提示；维护弹窗按当前屏幕可用高度限制尺寸，长维护消息可滚动查看全部内容，插画和操作按钮保留在滚动区域之外。
 - 可信版本按钮在默认且聚焦状态下也保留交互反馈：悬停时蓝色变亮，按下时蓝色变深。维护弹窗和普通失败弹窗均生效。
-- 内嵌固定版本并带 SHA-256 校验的 OpenJFX runtime。
+- 完整平台包内嵌 OpenJFX 模块，并带有对应的 SHA-256 校验值。
 - helper 无法启动或异常退出时，由上游 main 的 V2 adapter 接管 Swing 回退。
 
 ## 构建

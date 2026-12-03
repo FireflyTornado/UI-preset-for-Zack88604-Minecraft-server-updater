@@ -46,6 +46,8 @@ OpenJFX 依赖缓存在本项目的 `lib/javafx/`；缺失时会自动从 Maven 
 dist/fireflytornado-javafx-preset-1.2.4-win.jar
 ```
 
+运行 `./build.ps1 -SharedRuntime` 可生成 `fireflytornado-javafx-preset-1.2.4-shared-runtime.jar`。该包适用于提供 JavaFX 21.0.4 或更新的 21 系列模块的 BF656 启动器。
+
 ## 安装
 
 把产物复制到游戏目录：

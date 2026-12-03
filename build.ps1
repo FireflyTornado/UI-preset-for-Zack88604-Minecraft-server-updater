@@ -2,7 +2,8 @@
 param(
     [string]$Version = "1.2.4",
     [string]$JavaFxVersion = "21.0.4",
-    [string]$Classifier = "win"
+    [string]$Classifier = "win",
+    [switch]$SharedRuntime
 )
 
 $ErrorActionPreference = "Stop"
@@ -21,7 +22,8 @@ $presetClassesJar = Join-Path $buildDir "preset-classes.jar"
 $testClassesDir = Join-Path $buildDir "test-classes"
 $stageDir = Join-Path $buildDir "stage"
 $distDir = Join-Path $projectRoot "dist"
-$artifact = Join-Path $distDir "fireflytornado-javafx-preset-$Version-$Classifier.jar"
+$variant = if ($SharedRuntime) { "shared-runtime" } else { $Classifier }
+$artifact = Join-Path $distDir "fireflytornado-javafx-preset-$Version-$variant.jar"
 
 function Get-Sha256([string]$Path) {
     $stream = [IO.File]::OpenRead($Path)
@@ -35,7 +37,7 @@ function Get-Sha256([string]$Path) {
     }
 }
 
-foreach ($path in @($buildDir, $distDir)) {
+foreach ($path in @($buildDir)) {
     if (Test-Path -LiteralPath $path) {
         $resolved = [IO.Path]::GetFullPath($path)
         if (-not $resolved.StartsWith($projectRoot + [IO.Path]::DirectorySeparatorChar)) {
@@ -122,7 +124,8 @@ if ($sourceFiles.Count -eq 0) {
     throw "No preset Java sources found"
 }
 
-$compileClasspath = "$hostClasspath$([IO.Path]::PathSeparator)$libraryDir/*"
+$compileClasspath = (@($hostClasspath) + @($modules | ForEach-Object { $runtimeFiles[$_] })) `
+        -join [IO.Path]::PathSeparator
 Write-Host "[build] Compiling preset sources"
 & javac --release 17 -encoding UTF-8 -cp $compileClasspath -d $classesDir @sourceFiles
 if ($LASTEXITCODE -ne 0) {
@@ -185,28 +188,41 @@ Copy-Item -LiteralPath (Join-Path $projectRoot "THIRD_PARTY_NOTICES.md") `
 Copy-Item -LiteralPath (Join-Path $projectRoot "licenses/openjfx") `
         -Destination (Join-Path $stageDir "META-INF/licenses") -Recurse
 
-foreach ($module in $modules) {
-    Copy-Item -LiteralPath $runtimeFiles[$module] -Destination (Join-Path $stageDir "runtime")
+if ($SharedRuntime) {
+    $runtimeManifest = Get-Content -Raw -LiteralPath `
+            (Join-Path $metadataDir "mc-update-shared-runtime.properties")
+    $runtimeEntries = @()
+} else {
+    $runtimeEntries = @()
+    $hashes = @{}
+    foreach ($module in $modules) {
+        Copy-Item -LiteralPath $runtimeFiles[$module] -Destination (Join-Path $stageDir "runtime")
+        $hashes[$module] = Get-Sha256 $runtimeFiles[$module]
+        $runtimeEntries += "runtime/$module-$JavaFxVersion-$Classifier.jar"
+    }
+    $runtimeTemplate = Get-Content -Raw -LiteralPath `
+            (Join-Path $metadataDir "mc-update-runtime.properties.template")
+    $runtimeManifest = $runtimeTemplate.Replace("21.0.4", $JavaFxVersion).
+            Replace("-win.jar", "-$Classifier.jar").
+            Replace("@JAVAFX_BASE_SHA256@", $hashes["javafx-base"]).
+            Replace("@JAVAFX_GRAPHICS_SHA256@", $hashes["javafx-graphics"]).
+            Replace("@JAVAFX_CONTROLS_SHA256@", $hashes["javafx-controls"])
 }
-
-$runtimeTemplate = Get-Content -Raw -LiteralPath `
-        (Join-Path $metadataDir "mc-update-runtime.properties.template")
-$hashes = @{}
-foreach ($module in $modules) {
-    $hashes[$module] = Get-Sha256 $runtimeFiles[$module]
-}
-$runtimeManifest = $runtimeTemplate.Replace("21.0.4", $JavaFxVersion).
-        Replace("-win.jar", "-$Classifier.jar").
-        Replace("@JAVAFX_BASE_SHA256@", $hashes["javafx-base"]).
-        Replace("@JAVAFX_GRAPHICS_SHA256@", $hashes["javafx-graphics"]).
-        Replace("@JAVAFX_CONTROLS_SHA256@", $hashes["javafx-controls"])
 Set-Content -LiteralPath (Join-Path $stageDir "META-INF/mc-update-runtime.properties") `
         -Value $runtimeManifest -Encoding ascii -NoNewline
 
 $guiMetadataPath = Join-Path $stageDir "META-INF/mc-update-gui.properties"
-$guiMetadata = (Get-Content -Raw -LiteralPath $guiMetadataPath) `
-        -replace '(?m)^version=.*$', "version=$Version"
-Set-Content -LiteralPath $guiMetadataPath -Value $guiMetadata -Encoding ascii -NoNewline
+$guiMetadata = @(Get-Content -LiteralPath $guiMetadataPath | Where-Object { $_ -notmatch '^target-(os|arch)=' }) `
+        -replace '^version=.*$', "version=$Version"
+$platforms = @{
+    win = @("windows", "x64"); linux = @("linux", "x64"); mac = @("macos", "x64");
+    "mac-aarch64" = @("macos", "arm64")
+}
+if (-not $SharedRuntime -and $platforms.ContainsKey($Classifier)) {
+    $platform = $platforms[$Classifier]
+    $guiMetadata += @("target-os=$($platform[0])", "target-arch=$($platform[1])")
+}
+Set-Content -LiteralPath $guiMetadataPath -Value $guiMetadata -Encoding ascii
 
 Write-Host "[build] Packaging $artifact"
 Push-Location $stageDir
@@ -235,11 +251,8 @@ $requiredEntries = @(
     "lang/messages.properties",
     "lang/messages_zh_CN.properties",
     "lang/messages_zh_TW.properties",
-    "images/preparing.png",
-    "runtime/javafx-base-$JavaFxVersion-$Classifier.jar",
-    "runtime/javafx-graphics-$JavaFxVersion-$Classifier.jar",
-    "runtime/javafx-controls-$JavaFxVersion-$Classifier.jar"
-)
+    "images/preparing.png"
+) + $runtimeEntries
 foreach ($entry in $requiredEntries) {
     if ($entries -notcontains $entry) {
         throw "Packaged preset is missing required entry: $entry"
@@ -247,6 +260,9 @@ foreach ($entry in $requiredEntries) {
 }
 if ($entries | Where-Object { $_ -like "com/zack88604/autoupdater/gui/api/*" }) {
     throw "Preset must not bundle updater API classes"
+}
+if ($SharedRuntime -and ($entries | Where-Object { $_ -like "runtime/*.jar" })) {
+    throw "Shared-runtime preset must not bundle JavaFX modules"
 }
 
 $factoryBytecode = (& javap -classpath "$hostClasspath$([IO.Path]::PathSeparator)$artifact" `
